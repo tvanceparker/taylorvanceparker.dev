@@ -1,0 +1,51 @@
+name: Publish website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-website
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Get the site
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$RUNNER_TEMP/site-ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/site-ssh/key"
+          chmod 600 "$RUNNER_TEMP/site-ssh/key"
+          printf '%s\n' '143.198.100.65 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVLHxFYD4Rixrg6rHB2IGzUYJJ+/fDYfm/9ncvpA1Vf' > "$RUNNER_TEMP/site-ssh/known_hosts"
+
+      - name: Upload site files
+        run: |
+          set -euo pipefail
+          test -s public/index.html
+          rsync -rltz --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $RUNNER_TEMP/site-ssh/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/site-ssh/known_hosts -o ConnectTimeout=15" \
+            public/ taylor@143.198.100.65:./
+
+      - name: Check HTTPS
+        run: curl --fail --silent --show-error --retry 3 --retry-delay 3 --output /dev/null https://taylorvanceparker.dev/
+
+      - name: Remove deployment key from runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/site-ssh"
